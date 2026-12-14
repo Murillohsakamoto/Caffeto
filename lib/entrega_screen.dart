@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'main.dart';
 import 'notifications_service.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'endereco_entrega.dart';
 
 /// Tela de entrada de quem faz as entregas: só pedidos do tipo "entrega",
-/// com o endereço (prédio/andar/sala) em destaque. Só pode marcar como
+/// com o endereço de entrega em destaque. Só pode marcar como
 /// entregue quando o pedido já estiver "Pronto" — antes disso é só
 /// acompanhamento (a cozinha ainda está preparando).
 class EntregaScreen extends StatelessWidget {
@@ -236,12 +238,19 @@ class _EntregaCardState extends State<_EntregaCard> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          endereco != null
-                              ? 'Prédio ${endereco['predio']} · ${endereco['andar']}º andar · ${endereco['sala']}'
-                              : 'Endereço não informado',
+                          formatarEnderecoEntrega(endereco),
                           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1A1A1A)),
                         ),
                       ),
+                      if (linkMapsEnderecoEntrega(endereco) != null)
+                        IconButton(
+                          tooltip: 'Abrir no Maps',
+                          icon: const Icon(Icons.map_outlined, color: Color(0xFFC8A96E)),
+                          onPressed: () => launchUrl(
+                            linkMapsEnderecoEntrega(endereco)!,
+                            mode: LaunchMode.externalApplication,
+                          ),
+                        ),
                       if ((widget.data['nomeCliente'] as String? ?? '').isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(left: 8),
