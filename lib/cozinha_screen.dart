@@ -5,6 +5,7 @@ import 'main.dart';
 import 'gerenciar_cardapio_screen.dart';
 import 'horarios_retirada_screen.dart';
 import 'notifications_service.dart';
+import 'endereco_entrega.dart';
 
 const _prazoRetirada = Duration(minutes: 20);
 
@@ -617,13 +618,20 @@ class _OrderCardState extends State<_OrderCard> {
             ],
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              _campoEndereco('Prédio', campo('predio')),
-              _campoEndereco('Andar', campo('andar')),
-              _campoEndereco('Sala', campo('sala')),
-            ],
-          ),
+          if (endereco != null && endereco['cep'] != null)
+            Text(
+              formatarEnderecoEntrega(endereco),
+              style: const TextStyle(
+                  fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF1A1A1A)),
+            )
+          else
+            Row(
+              children: [
+                _campoEndereco('Prédio', campo('predio')),
+                _campoEndereco('Andar', campo('andar')),
+                _campoEndereco('Sala', campo('sala')),
+              ],
+            ),
         ],
       ),
     );

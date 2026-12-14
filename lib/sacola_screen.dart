@@ -6,8 +6,9 @@ import 'cart_controller.dart';
 import 'payment_screen.dart';
 import 'main.dart';
 import 'login_screen.dart' show abrirLogin;
+import 'endereco_entrega.dart';
 
-const double kTaxaEntrega = 1.50;
+const double kTaxaEntrega = 25.00;
 const double kPedidoMinimoEntrega = 10.0;
 
 class SacolaScreen extends StatefulWidget {
@@ -20,133 +21,62 @@ class SacolaScreen extends StatefulWidget {
 class _SacolaScreenState extends State<SacolaScreen> {
   bool _finalizando = false;
 
-  bool _carregandoHorarios = true;
-  List<String> _horariosDisponiveis = [];
-  String? _horarioEscolhido;
-  int _tempoEstimadoMin = 15;
-  // true = retirar assim que o pedido ficar pronto (sem hora marcada);
-  // false = cliente escolheu um horário específico da grade.
-  bool _retiradaImediata = true;
-
-  // true = entrega no prédio/andar/sala; false = retirar no balcão.
-  bool _entrega = false;
-  final _predioController = TextEditingController();
-  final _andarController = TextEditingController();
-  final _salaController = TextEditingController();
+  // Pedido agora é sempre entrega (retirada no balcão foi desativada).
+  // Endereço por CEP: ao completar 8 dígitos busca rua/bairro/cidade no
+  // ViaCEP; o cliente completa número e complemento.
+  final _cepController = TextEditingController();
+  final _ruaController = TextEditingController();
+  final _numeroController = TextEditingController();
+  final _complementoController = TextEditingController();
+  final _bairroController = TextEditingController();
+  final _cidadeController = TextEditingController();
+  final _ufController = TextEditingController();
+  bool _buscandoCep = false;
+  bool _cepNaoEncontrado = false;
+  String _ultimoCepBuscado = '';
 
   @override
   void initState() {
     super.initState();
     CartController.instance.addListener(_onCartChanged);
-    _carregarHorarios();
   }
 
-  void _onCartChanged() {
-    setState(() {});
-    _recalcularHorariosDisponiveis();
-  }
+  void _onCartChanged() => setState(() {});
 
   @override
   void dispose() {
     CartController.instance.removeListener(_onCartChanged);
-    _predioController.dispose();
-    _andarController.dispose();
-    _salaController.dispose();
+    _cepController.dispose();
+    _ruaController.dispose();
+    _numeroController.dispose();
+    _complementoController.dispose();
+    _bairroController.dispose();
+    _cidadeController.dispose();
+    _ufController.dispose();
     super.dispose();
   }
 
-  final Map<String, num> _tempoPorNome = {};
-  final Map<String, String> _categoriaPorNome = {};
-  final Map<String, num> _tempoPorCategoria = {};
-  List<String> _todosHorarios = [];
-
-  /// Busca o cardápio (pra saber o tempo estimado de cada prato/categoria)
-  /// e a grade de horários ativa cadastrada pelo admin.
-  Future<void> _carregarHorarios() async {
-    setState(() => _carregandoHorarios = true);
-    try {
-      final resultados = await Future.wait([
-        db.collection('cardapio').get(),
-        db.collection('categorias').get(),
-        db
-            .collection('horarios_retirada')
-            .where('ativo', isEqualTo: true)
-            .orderBy('hora')
-            .get(),
-      ]);
-      final cardapioSnap = resultados[0];
-      final categoriasSnap = resultados[1];
-      final horariosSnap = resultados[2];
-
-      for (final doc in cardapioSnap.docs) {
-        final data = doc.data();
-        final nome = data['nome'] as String?;
-        if (nome == null) continue;
-        _categoriaPorNome[nome] = data['categoria'] as String? ?? '';
-        final tempo = data['tempoEstimadoMin'] as num?;
-        if (tempo != null) _tempoPorNome[nome] = tempo;
-      }
-
-      for (final doc in categoriasSnap.docs) {
-        final tempo = doc.data()['tempoEstimadoMin'] as num?;
-        if (tempo != null) _tempoPorCategoria[doc.id] = tempo;
-      }
-
-      _todosHorarios =
-          horariosSnap.docs.map((d) => d.data()['hora'] as String).toList();
-
-      _recalcularHorariosDisponiveis();
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _todosHorarios = [];
-          _horariosDisponiveis = [];
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _carregandoHorarios = false);
-    }
-  }
-
-  /// Tempo estimado do pedido = o maior tempo estimado entre os itens da
-  /// sacola (prato tem prioridade; senão usa o padrão da categoria; senão
-  /// 15min). Usado só pra filtrar horários que a cozinha não alcançaria.
-  int _calcularTempoEstimadoPedido() {
-    var maior = 15;
-    for (final item in CartController.instance.items) {
-      final nome = item['name'] as String;
-      final categoria = _categoriaPorNome[nome];
-      final tempo = _tempoPorNome[nome] ??
-          (categoria != null ? _tempoPorCategoria[categoria] : null) ??
-          15;
-      if (tempo > maior) maior = tempo.toInt();
-    }
-    return maior;
-  }
-
-  void _recalcularHorariosDisponiveis() {
-    _tempoEstimadoMin = _calcularTempoEstimadoPedido();
-    final limite = DateTime.now().add(Duration(minutes: _tempoEstimadoMin));
-
-    final disponiveis = _todosHorarios.where((hora) {
-      final partes = hora.split(':');
-      if (partes.length != 2) return false;
-      final horaSlot = DateTime(
-        limite.year,
-        limite.month,
-        limite.day,
-        int.parse(partes[0]),
-        int.parse(partes[1]),
-      );
-      return !horaSlot.isBefore(limite);
-    }).toList();
-
+  Future<void> _onCepChanged(String valor) async {
+    setState(() {});
+    final cep = limparCep(valor);
+    if (cep.length != 8 || cep == _ultimoCepBuscado) return;
+    _ultimoCepBuscado = cep;
     setState(() {
-      _horariosDisponiveis = disponiveis;
-      if (_horarioEscolhido != null &&
-          !_horariosDisponiveis.contains(_horarioEscolhido)) {
-        _horarioEscolhido = null;
+      _buscandoCep = true;
+      _cepNaoEncontrado = false;
+    });
+    final resultado = await buscarCep(cep);
+    if (!mounted || limparCep(_cepController.text) != cep) return;
+    setState(() {
+      _buscandoCep = false;
+      if (resultado == null) {
+        _cepNaoEncontrado = true;
+        return;
       }
+      _ruaController.text = resultado.rua;
+      _bairroController.text = resultado.bairro;
+      _cidadeController.text = resultado.cidade;
+      _ufController.text = resultado.uf;
     });
   }
 
@@ -157,23 +87,32 @@ class _SacolaScreenState extends State<SacolaScreen> {
   DocumentReference<Map<String, dynamic>>? _pedidoEmCriacao;
 
   bool get _enderecoValido =>
-      _predioController.text.trim().isNotEmpty &&
-      _andarController.text.trim().isNotEmpty &&
-      _salaController.text.trim().isNotEmpty;
+      limparCep(_cepController.text).length == 8 &&
+      _ruaController.text.trim().isNotEmpty &&
+      _numeroController.text.trim().isNotEmpty &&
+      _bairroController.text.trim().isNotEmpty &&
+      _cidadeController.text.trim().isNotEmpty;
 
-  double get _totalComTaxa =>
-      CartController.instance.total + (_entrega ? kTaxaEntrega : 0);
+  Map<String, String> get _enderecoEntrega => {
+        'cep': limparCep(_cepController.text),
+        'rua': _ruaController.text.trim(),
+        'numero': _numeroController.text.trim(),
+        'complemento': _complementoController.text.trim(),
+        'bairro': _bairroController.text.trim(),
+        'cidade': _cidadeController.text.trim(),
+        'uf': _ufController.text.trim().toUpperCase(),
+      };
+
+  double get _totalComTaxa => CartController.instance.total + kTaxaEntrega;
 
   bool get _atingePedidoMinimo =>
-      !_entrega || CartController.instance.total >= kPedidoMinimoEntrega;
+      CartController.instance.total >= kPedidoMinimoEntrega;
 
   Future<void> _criarPedidoEPagar() async {
     if (_finalizando) return; // trava contra duplo toque antes do rebuild
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
-    final horario = (_entrega || _retiradaImediata) ? null : _horarioEscolhido;
-    if (!_entrega && !_retiradaImediata && horario == null) return;
-    if (_entrega && (!_enderecoValido || !_atingePedidoMinimo)) return;
+    if (!_enderecoValido || !_atingePedidoMinimo) return;
 
     final cart = CartController.instance;
     final total = _totalComTaxa;
@@ -215,15 +154,10 @@ class _SacolaScreenState extends State<SacolaScreen> {
             .toList(),
         'total': total,
         'status': 'Aguardando pagamento',
-        'horarioRetirada': horario,
-        'tipoEntrega': _entrega ? 'entrega' : 'retirada',
-        if (_entrega) 'taxaEntrega': kTaxaEntrega,
-        if (_entrega)
-          'enderecoEntrega': {
-            'predio': _predioController.text.trim(),
-            'andar': _andarController.text.trim(),
-            'sala': _salaController.text.trim(),
-          },
+        'horarioRetirada': null,
+        'tipoEntrega': 'entrega',
+        'taxaEntrega': kTaxaEntrega,
+        'enderecoEntrega': _enderecoEntrega,
         'criadoEm': FieldValue.serverTimestamp(),
       });
 
@@ -267,16 +201,37 @@ class _SacolaScreenState extends State<SacolaScreen> {
         ),
         content: Text(
           'Total: R\$ ${_totalComTaxa.toStringAsFixed(2).replaceAll('.', ',')}\n'
-          '${_entrega ? 'Entrega no prédio ${_predioController.text.trim()}, ${_andarController.text.trim()}º andar, ${_salaController.text.trim()}' : _retiradaImediata ? 'Retirada imediata (~${_tempoEstimadoMin}min)' : 'Retirada às $_horarioEscolhido'}\n\n'
-          'Continuar para o pagamento?',
+          'Entrega em: ${formatarEnderecoEntrega(_enderecoEntrega)}\n\n'
+          'Pagar no app ou enviar o pedido pelo WhatsApp?',
           style: const TextStyle(fontSize: 14, color: Color(0xFF9E9E9E)),
         ),
+        actionsOverflowDirection: VerticalDirection.up,
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text(
               'Cancelar',
               style: TextStyle(color: Color(0xFF9E9E9E)),
+            ),
+          ),
+          OutlinedButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _pedirPeloWhatsApp();
+            },
+            icon: const Icon(Icons.chat_outlined, color: Color(0xFF25D366)),
+            label: const Text(
+              'Pedir pelo WhatsApp',
+              style: TextStyle(
+                color: Color(0xFF1A1A1A),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            style: OutlinedButton.styleFrom(
+              side: const BorderSide(color: Color(0xFF25D366)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
             ),
           ),
           ElevatedButton(
@@ -304,27 +259,40 @@ class _SacolaScreenState extends State<SacolaScreen> {
     );
   }
 
-  Widget _buildEntregaToggle() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: _buildModoRetiradaChip(
-              label: 'Retirar no balcão',
-              selected: !_entrega,
-              onTap: () => setState(() => _entrega = false),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildModoRetiradaChip(
-              label: 'Entrega',
-              selected: _entrega,
-              onTap: () => setState(() => _entrega = true),
-            ),
-          ),
-        ],
+  /// Manda o pedido (itens, total e endereço) pro WhatsApp da loja. Não cria
+  /// o pedido no app nem cobra — a loja combina pagamento pela conversa.
+  Future<void> _pedirPeloWhatsApp() async {
+    final itens = CartController.instance.items
+        .map((i) => '${i['qty']}x ${i['name']}')
+        .join('\n');
+    final total = _totalComTaxa.toStringAsFixed(2).replaceAll('.', ',');
+    final mensagem = 'Olá, Caffeto! Quero fazer um pedido:\n'
+        '$itens\n'
+        'Total com entrega: R\$ $total\n'
+        'Entregar em: ${formatarEnderecoEntrega(_enderecoEntrega)}';
+    final abriu = await abrirWhatsAppLoja(mensagem);
+    if (!abriu && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Não foi possível abrir o WhatsApp.')),
+      );
+    }
+  }
+
+  Widget _campo(
+    TextEditingController controller,
+    String label, {
+    TextInputType? keyboardType,
+    ValueChanged<String>? onChanged,
+    Widget? suffix,
+  }) {
+    return TextField(
+      controller: controller,
+      keyboardType: keyboardType,
+      onChanged: onChanged ?? (_) => setState(() {}),
+      decoration: InputDecoration(
+        labelText: label,
+        isDense: true,
+        suffixIcon: suffix,
       ),
     );
   }
@@ -335,40 +303,69 @@ class _SacolaScreenState extends State<SacolaScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const Text(
+            'Endereço de entrega',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF1A1A1A),
+            ),
+          ),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
-                flex: 2,
-                child: TextField(
-                  controller: _predioController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Prédio',
-                    isDense: true,
-                  ),
+                child: _campo(
+                  _cepController,
+                  'CEP',
+                  keyboardType: TextInputType.number,
+                  onChanged: _onCepChanged,
+                  suffix: _buscandoCep
+                      ? const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Color(0xFFC8A96E),
+                            ),
+                          ),
+                        )
+                      : null,
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: TextField(
-                  controller: _andarController,
-                  onChanged: (_) => setState(() {}),
-                  decoration: const InputDecoration(
-                    labelText: 'Andar',
-                    isDense: true,
-                  ),
+                child: _campo(
+                  _numeroController,
+                  'Número',
+                  keyboardType: TextInputType.text,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _salaController,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: 'Sala / local de trabalho',
-              isDense: true,
+          if (_cepNaoEncontrado)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'CEP não encontrado. Confira ou preencha o endereço abaixo.',
+                style: TextStyle(fontSize: 12, color: Colors.red.shade700),
+              ),
             ),
+          const SizedBox(height: 8),
+          _campo(_ruaController, 'Rua'),
+          const SizedBox(height: 8),
+          _campo(_complementoController, 'Complemento (opcional)'),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(child: _campo(_bairroController, 'Bairro')),
+              const SizedBox(width: 8),
+              Expanded(child: _campo(_cidadeController, 'Cidade')),
+              const SizedBox(width: 8),
+              SizedBox(width: 56, child: _campo(_ufController, 'UF')),
+            ],
           ),
           const SizedBox(height: 8),
           Text(
@@ -382,153 +379,6 @@ class _SacolaScreenState extends State<SacolaScreen> {
               child: Text(
                 'Adicione mais R\$ ${(kPedidoMinimoEntrega - CartController.instance.total).toStringAsFixed(2).replaceAll('.', ',')} para liberar a entrega.',
                 style: TextStyle(fontSize: 12, color: Colors.red.shade700),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildModoRetiradaToggle() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: _buildModoRetiradaChip(
-              label: 'Retirada imediata',
-              selected: _retiradaImediata,
-              onTap: () => setState(() => _retiradaImediata = true),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: _buildModoRetiradaChip(
-              label: 'Escolher horário',
-              selected: !_retiradaImediata,
-              onTap: () => setState(() => _retiradaImediata = false),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildModoRetiradaChip({
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? const Color(0xFFC8A96E) : const Color(0xFFF5F0E8),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: selected ? Colors.white : const Color(0xFF1A1A1A),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHorarioRetirada() {
-    if (_carregandoHorarios) {
-      return const Padding(
-        padding: EdgeInsets.only(bottom: 4),
-        child: Center(
-          child: SizedBox(
-            width: 18,
-            height: 18,
-            child: CircularProgressIndicator(
-                strokeWidth: 2, color: Color(0xFFC8A96E)),
-          ),
-        ),
-      );
-    }
-
-    if (_retiradaImediata) {
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Text(
-          'Retirada assim que o pedido ficar pronto (tempo estimado: ${_tempoEstimadoMin}min).',
-          style: const TextStyle(fontSize: 12, color: Color(0xFF9E9E9E)),
-        ),
-      );
-    }
-
-    if (_todosHorarios.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.only(bottom: 8),
-        child: Text(
-          'Nenhum horário de retirada cadastrado no momento.',
-          style: TextStyle(fontSize: 12, color: Color(0xFF9E9E9E)),
-        ),
-      );
-    }
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Retirar às (tempo estimado de preparo: ${_tempoEstimadoMin}min)',
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1A1A1A),
-            ),
-          ),
-          const SizedBox(height: 8),
-          if (_horariosDisponiveis.isEmpty)
-            const Text(
-              'Nenhum horário disponível hoje. Tente novamente amanhã.',
-              style: TextStyle(fontSize: 12, color: Color(0xFF9E9E9E)),
-            )
-          else
-            SizedBox(
-              height: 36,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _horariosDisponiveis.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (_, index) {
-                  final hora = _horariosDisponiveis[index];
-                  final isSelected = _horarioEscolhido == hora;
-                  return GestureDetector(
-                    onTap: () => setState(() => _horarioEscolhido = hora),
-                    child: Container(
-                      alignment: Alignment.center,
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 14),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? const Color(0xFFC8A96E)
-                            : const Color(0xFFF5F0E8),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Text(
-                        hora,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: isSelected
-                              ? Colors.white
-                              : const Color(0xFF1A1A1A),
-                        ),
-                      ),
-                    ),
-                  );
-                },
               ),
             ),
         ],
@@ -726,21 +576,21 @@ class _SacolaScreenState extends State<SacolaScreen> {
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  // Formulário de endereço é alto: limita a altura e deixa
+                  // rolar, senão estoura a tela no celular com o teclado aberto.
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(context).size.height * 0.6,
+                  ),
                   decoration: const BoxDecoration(
                     color: Colors.white,
                     border: Border(top: BorderSide(color: Color(0xFFEEEEEE))),
                   ),
+                  child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
                   child: Column(
                     children: [
                       if (logado) ...[
-                        _buildEntregaToggle(),
-                        if (_entrega)
-                          _buildEnderecoEntrega()
-                        else ...[
-                          _buildModoRetiradaToggle(),
-                          _buildHorarioRetirada(),
-                        ],
+                        _buildEnderecoEntrega(),
                         const SizedBox(height: 12),
                       ],
                       Row(
@@ -771,12 +621,8 @@ class _SacolaScreenState extends State<SacolaScreen> {
                           onPressed: !logado
                               ? () => abrirLogin(context)
                               : (_finalizando ||
-                                      (!_entrega &&
-                                          !_retiradaImediata &&
-                                          _horarioEscolhido == null) ||
-                                      (_entrega &&
-                                          (!_enderecoValido ||
-                                              !_atingePedidoMinimo)))
+                                      !_enderecoValido ||
+                                      !_atingePedidoMinimo)
                                   ? null
                                   : _confirmarFinalizacao,
                           style: ElevatedButton.styleFrom(
@@ -809,6 +655,7 @@ class _SacolaScreenState extends State<SacolaScreen> {
                         ),
                       ),
                     ],
+                  ),
                   ),
                 ),
               ],

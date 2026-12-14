@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'main.dart';
 import 'payment_screen.dart';
+import 'endereco_entrega.dart';
 
 Color _statusColor(String status) {
   switch (status) {
@@ -150,7 +151,7 @@ class MeusPedidosScreen extends StatelessWidget {
                             Text(
                               tipoEntrega == 'entrega'
                                   ? (enderecoEntrega != null
-                                      ? 'Entrega: Prédio ${enderecoEntrega['predio']}, ${enderecoEntrega['andar']}º andar, ${enderecoEntrega['sala']}'
+                                      ? 'Entrega: ${formatarEnderecoEntrega(enderecoEntrega)}'
                                       : 'Entrega')
                                   : (horarioRetirada != null
                                       ? 'Retirada às $horarioRetirada'

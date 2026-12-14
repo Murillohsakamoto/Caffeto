@@ -36,7 +36,7 @@ const WEBHOOK_URL = "https://mercadopagowebhook-ks2tqv474q-rj.a.run.app";
 // tentativa anterior foi recusada/cancelada.
 const STATUS_PODE_PAGAR = ["Aguardando pagamento", "Pagamento recusado"];
 
-const TAXA_ENTREGA = 1.5;
+const TAXA_ENTREGA = 25;
 const PEDIDO_MINIMO_ENTREGA = 10;
 
 // Qualquer status a partir daqui significa que o pagamento já foi
@@ -86,6 +86,36 @@ async function calcularTotalReal(itens) {
 }
 
 /**
+ * Endereço de entrega válido: formato novo (CEP + rua, número, bairro,
+ * cidade) ou o antigo (prédio/andar/sala) de pedidos feitos antes da troca.
+ */
+function enderecoEntregaCompleto(endereco) {
+  if (!endereco) return false;
+  const v = (k) => String(endereco[k] || "").trim();
+  if (endereco.cep !== undefined) {
+    return /^[0-9]{8}$/.test(v("cep")) &&
+      ["rua", "numero", "bairro", "cidade"].every((k) => v(k));
+  }
+  return ["predio", "andar", "sala"].every((k) => v(k));
+}
+
+/** Endereço em uma linha, pra notificação. */
+function textoEnderecoEntrega(end) {
+  if (!end) return "";
+  if (end.cep) {
+    return [
+      [end.rua, end.numero].filter(Boolean).join(", "),
+      end.bairro,
+    ].filter(Boolean).join(" - ");
+  }
+  return [
+    end.predio ? `Prédio ${end.predio}` : null,
+    end.andar ? `${end.andar}º andar` : null,
+    end.sala ? end.sala : null,
+  ].filter(Boolean).join(", ");
+}
+
+/**
  * Recalcula o total de verdade (itens + taxa de entrega) e garante o
  * pedido mínimo pra quem escolheu entrega — tudo com base no pedido real
  * no banco, nunca no que o cliente mandou.
@@ -101,13 +131,7 @@ async function calcularTotalComEntrega(pedido) {
     );
   }
 
-  const endereco = pedido.enderecoEntrega;
-  if (
-    !endereco ||
-    !String(endereco.predio || "").trim() ||
-    !String(endereco.andar || "").trim() ||
-    !String(endereco.sala || "").trim()
-  ) {
+  if (!enderecoEntregaCompleto(pedido.enderecoEntrega)) {
     throw new HttpsError(
       "failed-precondition",
       "Endereço de entrega incompleto."
@@ -668,7 +692,7 @@ exports.mercadopagoWebhook = onRequest(
  * Dispara só nas transições que interessam ao cliente:
  * - Retirada: status vira "Pronto" → "Pode retirar no balcão".
  * - Entrega: status vira "Saiu para entrega" → avisa que está a caminho do
- *   endereço (prédio/andar/sala). O "Pronto" de um pedido de entrega não
+ *   endereço do cliente. O "Pronto" de um pedido de entrega não
  *   gera push — o cliente não tem nada pra fazer nessa hora.
  * Manda pra todos os tokens FCM salvos em usuarios/{userId}, cadastrados
  * pelo app (NotificationsService) a cada login/refresh de token.
@@ -682,12 +706,7 @@ function mensagemDoStatus(pedido) {
     };
   }
   if (entrega && pedido.status === "Saiu para entrega") {
-    const end = pedido.enderecoEntrega || {};
-    const destino = [
-      end.predio ? `Prédio ${end.predio}` : null,
-      end.andar ? `${end.andar}º andar` : null,
-      end.sala ? end.sala : null,
-    ].filter(Boolean).join(", ");
+    const destino = textoEnderecoEntrega(pedido.enderecoEntrega);
     return {
       title: "Seu pedido saiu para entrega! 🛵",
       body: destino ? `Está a caminho: ${destino}.` : "Está a caminho do seu endereço.",

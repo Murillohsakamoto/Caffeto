@@ -83,14 +83,19 @@ service cloud.firestore {
            .data.get('ativo', false) == true);
     }
 
-    // Entrega: precisa do prédio, andar e sala preenchidos. Retirada (ou
-    // ausência do campo, pedido antigo) não exige nada aqui.
+    // Pedido novo é sempre entrega (retirada no balcão foi desativada).
+    // Endereço por CEP: cep com 8 dígitos e rua, número, bairro e cidade
+    // preenchidos. Pedidos antigos (prédio/andar/sala) não passam por aqui
+    // de novo, já que isso só vale na criação.
     function enderecoEntregaValido() {
-      return request.resource.data.get('tipoEntrega', 'retirada') != 'entrega' ||
-        (request.resource.data.get('enderecoEntrega', null) != null &&
-         request.resource.data.enderecoEntrega.get('predio', '').size() > 0 &&
-         request.resource.data.enderecoEntrega.get('andar', '').size() > 0 &&
-         request.resource.data.enderecoEntrega.get('sala', '').size() > 0);
+      let e = request.resource.data.get('enderecoEntrega', null);
+      return request.resource.data.get('tipoEntrega', '') == 'entrega' &&
+        e is map &&
+        e.get('cep', '') is string && e.get('cep', '').matches('^[0-9]{8}$') &&
+        e.get('rua', '') is string && e.get('rua', '').size() > 0 &&
+        e.get('numero', '') is string && e.get('numero', '').size() > 0 &&
+        e.get('bairro', '') is string && e.get('bairro', '').size() > 0 &&
+        e.get('cidade', '') is string && e.get('cidade', '').size() > 0;
     }
 
     match /pedidos/{pedidoId} {
