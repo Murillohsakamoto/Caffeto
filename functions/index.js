@@ -22,6 +22,21 @@ db.settings({ databaseId: "caffeto" });
 const MP_ACCESS_TOKEN = defineSecret("MP_ACCESS_TOKEN");
 const MP_WEBHOOK_SECRET = defineSecret("MP_WEBHOOK_SECRET");
 
+// WhatsApp Cloud API (Meta) — avisa a loja de cada pedido pago. Configurar com:
+// firebase functions:secrets:set WHATSAPP_TOKEN            (token permanente do usuário do sistema)
+// firebase functions:secrets:set WHATSAPP_PHONE_NUMBER_ID  (ID do número que ENVIA, no painel da Meta)
+// Enquanto estiverem com o marcador PENDENTE_CONFIGURAR, o envio é pulado
+// (só fica um aviso no log) e o resto do fluxo de pedido segue normal.
+const WHATSAPP_TOKEN = defineSecret("WHATSAPP_TOKEN");
+const WHATSAPP_PHONE_NUMBER_ID = defineSecret("WHATSAPP_PHONE_NUMBER_ID");
+const WHATSAPP_PENDENTE = "PENDENTE_CONFIGURAR";
+// WhatsApp da loja que RECEBE os pedidos (controle). Só dígitos: 55 + DDD + número.
+const WHATSAPP_LOJA = "5511985226689";
+// Modelo de mensagem aprovado no WhatsApp Manager (categoria Utilidade,
+// idioma pt_BR) com 6 variáveis no corpo — ver functions/WHATSAPP.md.
+const WHATSAPP_TEMPLATE = "novo_pedido_pago";
+const WHATSAPP_GRAPH_API = "https://graph.facebook.com/v21.0";
+
 // Secret Manager não aceita valor vazio, então usamos esse marcador até o
 // segredo de verdade (painel MP > Webhooks > detalhes > "Assinatura
 // secreta") ser configurado.
@@ -742,6 +757,137 @@ exports.notificarPedidoPronto = onDocumentUpdated(
     if (tokensInvalidos.length > 0) {
       await usuarioSnap.ref.update({
         fcmTokens: admin.firestore.FieldValue.arrayRemove(...tokensInvalidos),
+      });
+    }
+  }
+);
+
+/**
+ * FUNÇÃO 5b — Mandar cada pedido pago pro WhatsApp da loja (controle)
+ * Dispara quando o pedido passa de "aguardando/recusado" para "Aguardando
+ * preparo" (pagamento aprovado no webhook do Mercado Pago). Usa a API oficial
+ * do WhatsApp (Meta) com um modelo aprovado, porque mensagem iniciada pela
+ * empresa só pode ser enviada por modelo.
+ * Trava contra envio duplicado: o trigger do Firestore pode rodar mais de uma
+ * vez pro mesmo evento, então marca `whatsappLoja.status` numa transação
+ * antes de enviar e só o primeiro que marcar envia.
+ */
+
+// Variável de modelo não aceita quebra de linha, tab nem 4+ espaços seguidos.
+function paramWhatsApp(texto, max = 900) {
+  const limpo = String(texto || "-")
+    .replace(/[\n\r\t]+/g, " ")
+    .replace(/ {4,}/g, "   ")
+    .trim();
+  return limpo.length > max ? `${limpo.slice(0, max - 1)}…` : limpo || "-";
+}
+
+function enderecoCompletoWhatsApp(end) {
+  if (!end) return "-";
+  if (end.cep) {
+    const cep = String(end.cep).replace(/^(\d{5})(\d{3})$/, "$1-$2");
+    return [
+      [end.rua, end.numero, end.complemento].filter(Boolean).join(", "),
+      end.bairro,
+      [end.cidade, end.uf].filter(Boolean).join("/"),
+      `CEP ${cep}`,
+    ].filter(Boolean).join(" - ");
+  }
+  return textoEnderecoEntrega(end) || "-";
+}
+
+function brl(valor) {
+  return `R$ ${Number(valor || 0).toFixed(2).replace(".", ",")}`;
+}
+
+exports.enviarPedidoWhatsApp = onDocumentUpdated(
+  {
+    document: "pedidos/{pedidoId}",
+    database: "caffeto",
+    region: "southamerica-east1",
+    secrets: [WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID],
+  },
+  async (event) => {
+    const antes = event.data.before.data();
+    const depois = event.data.after.data();
+    const pedidoId = event.params.pedidoId;
+
+    const acabouDeSerPago =
+      !STATUS_PAGAMENTO_CONFIRMADO.includes(antes.status) &&
+      depois.status === "Aguardando preparo";
+    if (!acabouDeSerPago) return;
+
+    const token = WHATSAPP_TOKEN.value();
+    const phoneNumberId = WHATSAPP_PHONE_NUMBER_ID.value();
+    if (!token || token === WHATSAPP_PENDENTE || !phoneNumberId || phoneNumberId === WHATSAPP_PENDENTE) {
+      logger.warn(`WhatsApp não configurado — pedido ${pedidoId} não foi enviado para a loja.`);
+      return;
+    }
+
+    // Reserva o envio (só um disparo passa daqui).
+    const pedidoRef = event.data.after.ref;
+    const reservado = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(pedidoRef);
+      if (snap.data()?.whatsappLoja?.status) return false;
+      tx.update(pedidoRef, {
+        whatsappLoja: { status: "enviando", em: admin.firestore.FieldValue.serverTimestamp() },
+      });
+      return true;
+    });
+    if (!reservado) return;
+
+    const itens = (depois.itens || [])
+      .map((i) => `${i.qty}x ${i.nome}`)
+      .join("; ");
+    const parametros = [
+      `#${pedidoId.slice(0, 6).toUpperCase()}`,
+      depois.nomeCliente || "Cliente",
+      itens,
+      brl(depois.total),
+      enderecoCompletoWhatsApp(depois.enderecoEntrega),
+      depois.metodoPagamento === "PIX" ? "Pix" : "Cartão",
+    ].map((t) => ({ type: "text", text: paramWhatsApp(t) }));
+
+    try {
+      const resp = await fetch(`${WHATSAPP_GRAPH_API}/${phoneNumberId}/messages`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: WHATSAPP_LOJA,
+          type: "template",
+          template: {
+            name: WHATSAPP_TEMPLATE,
+            language: { code: "pt_BR" },
+            components: [{ type: "body", parameters: parametros }],
+          },
+        }),
+      });
+      const corpo = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}: ${JSON.stringify(corpo?.error || corpo)}`);
+      }
+      await pedidoRef.update({
+        whatsappLoja: {
+          status: "enviado",
+          em: admin.firestore.FieldValue.serverTimestamp(),
+          mensagemId: corpo?.messages?.[0]?.id || null,
+        },
+      });
+      logger.info(`Pedido ${pedidoId} enviado para o WhatsApp da loja.`);
+    } catch (err) {
+      // Não derruba nada do pedido: fica marcado como erro pra conferir.
+      // Sem dado pessoal no log, só o id do pedido e o erro da API.
+      logger.error(`Falha ao enviar pedido ${pedidoId} para o WhatsApp da loja`, String(err));
+      await pedidoRef.update({
+        whatsappLoja: {
+          status: "erro",
+          em: admin.firestore.FieldValue.serverTimestamp(),
+          erro: String(err).slice(0, 500),
+        },
       });
     }
   }
