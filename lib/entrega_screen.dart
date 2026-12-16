@@ -4,6 +4,7 @@ import 'main.dart';
 import 'notifications_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'endereco_entrega.dart';
+import 'telefone.dart';
 
 /// Tela de entrada de quem faz as entregas: só pedidos do tipo "entrega",
 /// com o endereço de entrega em destaque. Só pode marcar como
@@ -262,6 +263,37 @@ class _EntregaCardState extends State<_EntregaCard> {
                     ],
                   ),
                 ),
+                if ((widget.data['telefoneCliente'] as String? ?? '').isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    // Wrap: no celular estreito os botões descem pra linha de baixo.
+                    child: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Icon(Icons.phone_outlined, size: 16, color: Color(0xFF9E9E9E)),
+                        const SizedBox(width: 6),
+                        Text(
+                          formatarTelefone(widget.data['telefoneCliente'] as String),
+                          style: const TextStyle(fontSize: 13, color: Color(0xFF1A1A1A)),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => launchUrl(
+                            Uri(scheme: 'tel', path: limparTelefone(widget.data['telefoneCliente'] as String)),
+                          ),
+                          icon: const Icon(Icons.call_outlined, size: 18, color: Color(0xFFC8A96E)),
+                          label: const Text('Ligar', style: TextStyle(color: Color(0xFF1A1A1A))),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => launchUrl(
+                            Uri.https('wa.me', '/55${limparTelefone(widget.data['telefoneCliente'] as String)}'),
+                            mode: LaunchMode.externalApplication,
+                          ),
+                          icon: const Icon(Icons.chat_outlined, size: 18, color: Color(0xFF25D366)),
+                          label: const Text('WhatsApp', style: TextStyle(color: Color(0xFF1A1A1A))),
+                        ),
+                      ],
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 ...itens.map((item) {
                   final i = item as Map<String, dynamic>;
