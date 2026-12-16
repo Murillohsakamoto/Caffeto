@@ -33,7 +33,7 @@ const WHATSAPP_PENDENTE = "PENDENTE_CONFIGURAR";
 // WhatsApp da loja que RECEBE os pedidos (controle). Só dígitos: 55 + DDD + número.
 const WHATSAPP_LOJA = "5511985226689";
 // Modelo de mensagem aprovado no WhatsApp Manager (categoria Utilidade,
-// idioma pt_BR) com 6 variáveis no corpo — ver functions/WHATSAPP.md.
+// idioma pt_BR) com 7 variáveis no corpo — ver functions/WHATSAPP.md.
 const WHATSAPP_TEMPLATE = "novo_pedido_pago";
 const WHATSAPP_GRAPH_API = "https://graph.facebook.com/v21.0";
 
@@ -796,6 +796,13 @@ function enderecoCompletoWhatsApp(end) {
   return textoEnderecoEntrega(end) || "-";
 }
 
+function telefoneFormatado(tel) {
+  const d = String(tel || "").replace(/\D/g, "");
+  if (d.length === 11) return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+  if (d.length === 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return d || "-";
+}
+
 function brl(valor) {
   return `R$ ${Number(valor || 0).toFixed(2).replace(".", ",")}`;
 }
@@ -842,6 +849,7 @@ exports.enviarPedidoWhatsApp = onDocumentUpdated(
     const parametros = [
       `#${pedidoId.slice(0, 6).toUpperCase()}`,
       depois.nomeCliente || "Cliente",
+      telefoneFormatado(depois.telefoneCliente),
       itens,
       brl(depois.total),
       enderecoCompletoWhatsApp(depois.enderecoEntrega),

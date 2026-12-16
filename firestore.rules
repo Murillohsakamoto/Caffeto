@@ -98,12 +98,20 @@ service cloud.firestore {
         e.get('cidade', '') is string && e.get('cidade', '').size() > 0;
     }
 
+    // Telefone do cliente vai no pedido (entrega e loja falam com ele).
+    // Só dígitos, DDD + número: 10 (fixo) ou 11 (celular).
+    function telefoneClienteValido() {
+      let t = request.resource.data.get('telefoneCliente', '');
+      return t is string && t.matches('^[1-9][1-9][0-9]{8,9}$');
+    }
+
     match /pedidos/{pedidoId} {
       allow create: if isSignedIn() &&
         request.resource.data.userId == request.auth.uid &&
         request.resource.data.status == 'Aguardando pagamento' &&
         horarioRetiradaValido() &&
-        enderecoEntregaValido();
+        enderecoEntregaValido() &&
+        telefoneClienteValido();
 
       allow read: if isSignedIn() &&
         (resource.data.userId == request.auth.uid || isAdmin() || isMaster() ||

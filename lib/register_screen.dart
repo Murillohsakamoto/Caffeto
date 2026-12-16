@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'main.dart';
+import 'telefone.dart';
 
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
@@ -12,6 +13,7 @@ class RegisterScreen extends StatefulWidget {
 class _RegisterScreenState extends State<RegisterScreen> {
   final _nomeController = TextEditingController();
   final _emailController = TextEditingController();
+  final _telefoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmController = TextEditingController();
   bool _obscurePassword = true;
@@ -22,6 +24,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   void dispose() {
     _nomeController.dispose();
     _emailController.dispose();
+    _telefoneController.dispose();
     _passwordController.dispose();
     _confirmController.dispose();
     super.dispose();
@@ -30,11 +33,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
   Future<void> _register() async {
     final nome = _nomeController.text.trim();
     final email = _emailController.text.trim();
+    final telefone = limparTelefone(_telefoneController.text);
     final password = _passwordController.text;
     final confirm = _confirmController.text;
 
-    if (nome.isEmpty || email.isEmpty || password.isEmpty) {
+    if (nome.isEmpty || email.isEmpty || password.isEmpty || telefone.isEmpty) {
       _showError('Preencha todos os campos.');
+      return;
+    }
+    if (!telefoneValido(telefone)) {
+      _showError('Telefone inválido. Use DDD + número, ex.: (11) 98765-4321.');
       return;
     }
     if (password != confirm) {
@@ -53,6 +61,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
       await credential.user!.updateDisplayName(nome);
       await db.collection('usuarios').doc(credential.user!.uid).set({
         'nome': nome,
+        'telefone': telefone,
         'enderecos': [],
       });
       // A conta já está criada e logada: fecha o cadastro e volta para a
@@ -150,6 +159,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 hint: 'Seu e-mail',
                 icon: Icons.email_outlined,
                 keyboardType: TextInputType.emailAddress,
+              ),
+              const SizedBox(height: 16),
+              _buildTextField(
+                controller: _telefoneController,
+                hint: 'Telefone com DDD',
+                icon: Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
               ),
               const SizedBox(height: 16),
               _buildPasswordField(

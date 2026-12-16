@@ -14,6 +14,7 @@ import 'cozinha_screen.dart';
 import 'gerenciar_cardapio_screen.dart';
 import 'horarios_retirada_screen.dart';
 import 'login_screen.dart' show abrirLogin;
+import 'telefone.dart';
 
 class PerfilScreen extends StatefulWidget {
   const PerfilScreen({super.key});
@@ -27,6 +28,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
   bool _uploadingPhoto = false;
   bool _isAdmin = false;
   bool _isCozinha = false;
+  String _telefone = '';
 
   @override
   void initState() {
@@ -51,6 +53,7 @@ class _PerfilScreenState extends State<PerfilScreen> {
         _enderecos = list;
         _isAdmin = data['admin'] == true;
         _isCozinha = data['cozinha'] == true;
+        _telefone = (data['telefone'] as String?) ?? '';
       });
     }
   }
@@ -304,6 +307,12 @@ class _PerfilScreenState extends State<PerfilScreen> {
               user.email ?? '',
               style: const TextStyle(fontSize: 14, color: Color(0xFF9E9E9E)),
             ),
+            Text(
+              _telefone.isNotEmpty
+                  ? formatarTelefone(_telefone)
+                  : 'Telefone não cadastrado',
+              style: const TextStyle(fontSize: 14, color: Color(0xFF9E9E9E)),
+            ),
 
             const SizedBox(height: 24),
 
@@ -486,6 +495,8 @@ class _PerfilScreenState extends State<PerfilScreen> {
   void _editarDados() {
     final nomeController = TextEditingController(
         text: FirebaseAuth.instance.currentUser?.displayName ?? '');
+    final telefoneController = TextEditingController(
+        text: _telefone.isNotEmpty ? formatarTelefone(_telefone) : '');
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -509,6 +520,10 @@ class _PerfilScreenState extends State<PerfilScreen> {
             _inputField(nomeController, 'Nome completo',
                 Icons.person_outline,
                 textCapitalization: TextCapitalization.words),
+            const SizedBox(height: 12),
+            _inputField(telefoneController, 'Telefone com DDD',
+                Icons.phone_outlined,
+                keyboardType: TextInputType.phone),
             const SizedBox(height: 8),
             Text(
               FirebaseAuth.instance.currentUser?.email ?? '',
@@ -522,12 +537,21 @@ class _PerfilScreenState extends State<PerfilScreen> {
               child: ElevatedButton(
                 onPressed: () async {
                   final nome = nomeController.text.trim();
+                  final telefone = limparTelefone(telefoneController.text);
                   if (nome.isEmpty) return;
-                  await FirebaseAuth.instance.currentUser!
-                      .updateDisplayName(nome);
+                  if (!telefoneValido(telefone)) {
+                    _showSnack(
+                        'Telefone inválido. Use DDD + número, ex.: (11) 98765-4321.');
+                    return;
+                  }
+                  final user = FirebaseAuth.instance.currentUser!;
+                  await user.updateDisplayName(nome);
+                  await db.collection('usuarios').doc(user.uid).set(
+                      {'nome': nome, 'telefone': telefone},
+                      SetOptions(merge: true));
                   if (ctx.mounted) Navigator.pop(ctx);
                   if (mounted) {
-                    setState(() {});
+                    setState(() => _telefone = telefone);
                     _showSnack('Dados atualizados!');
                   }
                 },
