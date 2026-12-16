@@ -36,10 +36,11 @@ Em **WhatsApp Manager → Modelos de mensagem → Criar modelo**:
 ```
 Novo pedido pago {{1}}
 Cliente: {{2}}
-Itens: {{3}}
-Total: {{4}}
-Entrega: {{5}}
-Pagamento: {{6}}
+Telefone: {{3}}
+Itens: {{4}}
+Total: {{5}}
+Entrega: {{6}}
+Pagamento: {{7}}
 ```
 
 Envie para aprovação. Costuma levar de minutos a algumas horas.
