@@ -7,6 +7,7 @@ import 'payment_screen.dart';
 import 'main.dart';
 import 'login_screen.dart' show abrirLogin;
 import 'endereco_entrega.dart';
+import 'telefone.dart';
 
 const double kTaxaEntrega = 25.00;
 const double kPedidoMinimoEntrega = 10.0;
@@ -32,6 +33,9 @@ class _SacolaScreenState extends State<SacolaScreen> {
   final _cidadeController = TextEditingController();
   final _ufController = TextEditingController();
   bool _buscandoCep = false;
+  // Telefone do cliente (perfil). Vai junto no pedido pra entrega/loja
+  // conseguirem falar com ele.
+  String? _telefone;
   bool _cepNaoEncontrado = false;
   String _ultimoCepBuscado = '';
 
@@ -113,6 +117,8 @@ class _SacolaScreenState extends State<SacolaScreen> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     if (!_enderecoValido || !_atingePedidoMinimo) return;
+    final telefone = _telefone;
+    if (telefone == null || !telefoneValido(telefone)) return;
 
     final cart = CartController.instance;
     final total = _totalComTaxa;
@@ -138,6 +144,7 @@ class _SacolaScreenState extends State<SacolaScreen> {
       await docRef.set({
         'userId': user.uid,
         if (nomeCliente.isNotEmpty) 'nomeCliente': nomeCliente,
+        'telefoneCliente': telefone,
         'itens': cart.items
             .map(
               (i) => {
@@ -190,7 +197,109 @@ class _SacolaScreenState extends State<SacolaScreen> {
     }
   }
 
-  void _confirmarFinalizacao() {
+  /// Garante que o cliente tem telefone no perfil. Quem entrou com Google
+  /// não passou pelo cadastro, então pede aqui uma vez e já salva no perfil.
+  /// Retorna null se o cliente cancelar.
+  Future<String?> _garantirTelefone() async {
+    if (_telefone != null && telefoneValido(_telefone!)) return _telefone;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return null;
+
+    try {
+      final perfil = await db.collection('usuarios').doc(user.uid).get();
+      final salvo = (perfil.data()?['telefone'] as String?) ?? '';
+      if (telefoneValido(salvo)) {
+        _telefone = limparTelefone(salvo);
+        return _telefone;
+      }
+    } catch (_) {
+      // Sem conseguir ler o perfil, pede o telefone abaixo.
+    }
+    if (!mounted) return null;
+
+    final controller = TextEditingController();
+    String? erro;
+    final digitado = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text(
+            'Qual é o seu telefone?',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Precisamos dele para falar com você sobre a entrega.',
+                style: TextStyle(fontSize: 13, color: Color(0xFF9E9E9E)),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                keyboardType: TextInputType.phone,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Telefone com DDD',
+                  hintText: '(11) 98765-4321',
+                  errorText: erro,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text(
+                'Cancelar',
+                style: TextStyle(color: Color(0xFF9E9E9E)),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (!telefoneValido(controller.text)) {
+                  setDialogState(() => erro = 'Use DDD + número');
+                  return;
+                }
+                Navigator.pop(ctx, limparTelefone(controller.text));
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFC8A96E),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                elevation: 0,
+              ),
+              child: const Text(
+                'Salvar',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    // Sem dispose aqui: o diálogo ainda está animando a saída e usa o
+    // controller; ele é liberado junto com o resto quando sair da tela.
+    if (digitado == null) return null;
+
+    try {
+      await db
+          .collection('usuarios')
+          .doc(user.uid)
+          .set({'telefone': digitado}, SetOptions(merge: true));
+    } catch (_) {
+      // Não salvou no perfil, mas segue com o pedido — vai no pedido mesmo.
+    }
+    _telefone = digitado;
+    return digitado;
+  }
+
+  Future<void> _confirmarFinalizacao() async {
+    final telefone = await _garantirTelefone();
+    if (telefone == null || !mounted) return;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
